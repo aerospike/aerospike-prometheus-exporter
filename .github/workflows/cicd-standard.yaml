@@ -2,8 +2,8 @@ name: CI/CD (artifacts)
 
 # Pull requests build and sign everything in dry-run mode (nothing is uploaded).
 # Pushes to dev and master publish a dev build to the JFrog database project.
-# Release tags publish the release, create its release bundle and promote it to TEST.
-# Promotion beyond TEST is manual: promote-to-preview.yaml and promote-to-prod.yaml.
+# Release tags publish the release, create its release bundle and promote it to DEV.
+# promote-release-bundle.yaml moves a version on to TEST or STAGE. PROD is promoted in the JFrog UI.
 
 on:
   pull_request:
@@ -182,24 +182,5 @@ jobs:
       jf-bundle-name: aerospike-prometheus-exporter
       version: ${{ needs.release-bundle.outputs.bundle-version }}
       target-stage: DEV
-      oidc-provider-name: gh-aerospike
-      oidc-audience: aerospike
-
-  promote-test:
-    name: Promote to TEST
-    needs: [version, release-bundle, promote-dev]
-    if: needs.version.outputs.release == 'true'
-    permissions:
-      contents: read
-      attestations: write
-      id-token: write
-    uses: aerospike/shared-workflows/.github/workflows/reusable_promote-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
-    with:
-      # Must match the ref in the uses: line above.
-      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
-      jf-project: database
-      jf-bundle-name: aerospike-prometheus-exporter
-      version: ${{ needs.release-bundle.outputs.bundle-version }}
-      target-stage: TEST
       oidc-provider-name: gh-aerospike
       oidc-audience: aerospike
