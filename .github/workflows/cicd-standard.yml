@@ -3,7 +3,7 @@ name: CI/CD (artifacts)
 # Pull requests build and sign everything in dry-run mode (nothing is uploaded).
 # Pushes to dev and master publish a dev build to the JFrog database project.
 # Release tags publish the release, create its release bundle and promote it to DEV.
-# promote-release-bundle.yaml moves a version on to TEST or STAGE. PROD is promoted in the JFrog UI.
+# promote-release-bundle.yml moves a version on to TEST or STAGE. PROD is promoted in the JFrog UI.
 
 on:
   pull_request:
