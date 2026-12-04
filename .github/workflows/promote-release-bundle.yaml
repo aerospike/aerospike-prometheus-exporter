@@ -1,0 +1,63 @@
+name: Promote release bundle
+
+# Moves an aerospike-prometheus-exporter release bundle that a release tag put in DEV on to TEST or STAGE.
+# STAGE requires TEST, so choosing STAGE promotes to TEST first unless the version is already there.
+# PROD is promoted in the JFrog UI; reaching PROD makes artifact-publisher publish the release to Docker Hub.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release bundle version, as printed by the "Release bundle" job of the release run (e.g. 1.37.0-12345678901-1)
+        required: true
+        type: string
+      target-stage:
+        description: TEST, or STAGE (goes through TEST when the version is not there yet)
+        required: true
+        type: choice
+        options: [TEST, STAGE]
+        default: TEST
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  promote-test:
+    name: Promote to TEST
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_promote-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      # Must match the ref in the uses: line above.
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: database
+      jf-bundle-name: aerospike-prometheus-exporter
+      version: ${{ inputs.version }}
+      target-stage: TEST
+      oidc-provider-name: gh-aerospike
+      oidc-audience: aerospike
+
+  promote-stage:
+    name: Promote to STAGE
+    needs: promote-test
+    if: inputs.target-stage == 'STAGE'
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: aerospike/shared-workflows/.github/workflows/reusable_promote-release-bundle.yaml@308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+    with:
+      # Must match the ref in the uses: line above.
+      gh-workflows-ref: 308f37e0cd5c7a6386a99ea7afc379d5a4ea9256 # v5.1.0
+      jf-project: database
+      jf-bundle-name: aerospike-prometheus-exporter
+      version: ${{ inputs.version }}
+      target-stage: STAGE
+      oidc-provider-name: gh-aerospike
+      oidc-audience: aerospike
