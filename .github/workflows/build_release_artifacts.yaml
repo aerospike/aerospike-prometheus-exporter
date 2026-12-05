@@ -72,7 +72,7 @@ jobs:
           done
 
       - name: Set up GPG for signing
-        uses: aerospike/shared-workflows/.github/actions/setup-gpg@ebed72cf4b407f1551152a68c3eeefed3eba2e5b
+        uses: aerospike/shared-workflows/.github/actions/setup-gpg@fe08c386e312080f47df4cc67b2e5d46db61d8b2
         with:
           gpg-private-key: ${{ secrets.GPG_SECRET_KEY }}
           gpg-public-key: ${{ secrets.GPG_PUBLIC_KEY }}
