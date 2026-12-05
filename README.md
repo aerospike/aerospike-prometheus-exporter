@@ -82,6 +82,7 @@ The image does not carry a finished `ape.toml`. When the container starts, `dock
 | `AGENT_PROMETHEUS`, `AGENT_OPEN_TELEMETRY` | `true`, `false` | Which outputs are on. The OpenTelemetry settings are the `AGENT_OTEL_*` variables |
 | `AGENT_SECRET_AGENT_ADDRESS`, `_PORT`, `_SOCKET_PATH`, `_TLS_NAME`, `_CA_FILE`, `_CERT_FILE`, `_KEY_FILE`, `_KEY_FILE_PASSPHRASE`, `_TIMEOUT` | unset | The Secret Agent connection (see [Secret Agent](#secret-agent)) |
 | `NAMESPACE_`, `SET_`, `NODE_`, `XDR_`, `JOB_`, `SINDEX_`, `BACKUP_`, `RESTORE_` `METRICS_ALLOWLIST` and `METRICS_BLOCKLIST` | unset | Metric allow and block lists. Each value is a list of quoted names, for example `NAMESPACE_METRICS_ALLOWLIST='"ns1","ns2"'` or `BACKUP_METRICS_ALLOWLIST='"progress_pct","recs_*"'` |
+| `COMPLETED_JOBS_TO_KEEP` | unset (3) | How many of the newest `COMPLETE` backup and restore jobs per namespace are exported, see the in-server backup and restore notes below |
 
 `docker-entrypoint.sh` and `configs/ape.toml.template` list every variable. The secret-valued variables (`AS_AUTH_PASSWORD`, `BASIC_AUTH_PASSWORD`, the certificate and key variables, and the OpenTelemetry headers) accept the same forms as `ape.toml`: a plain value, `file:`, `env:`, `env-b64:`, `b64:`, `secrets:` and `secrets:b64:`.
 
@@ -416,6 +417,8 @@ make release-docker-multi-arch
     ```
 
 - In-server backup and restore metrics come from the `backup-status` and `restore-status` info commands (Aerospike 8.2.1 and above). Filter them with their own allowlist and blocklist. Patterns match the stat name exactly as the server prints it (for example `recs_backed_up` or `bytes_*`; settings such as `backup-rps` keep their hyphens), not the exported metric name `aerospike_backup_recs_backed_up`. Three stats are exported as gauges by the exporter and can be matched as well: `job` (exported as `aerospike_backup_job` / `aerospike_restore_job`, one series per job labeled with its `state`) `achieved_consistency` (exported as `aerospike_backup_achieved_consistency`: 0 for `-`, 1 for fuzzy, 2 for strict), and `source_consistency` (exported as `aerospike_restore_source_consistency`, with the same levels). As with the other lists, the blocklist wins when a stat matches both.
+
+    The server keeps a rolling list of its last 100 backup and restore jobs, so most of a response is old `COMPLETE` jobs whose values never change. The exporter limits those: for each namespace (and each `kind` for restore) it exports only the newest `completed_jobs_to_keep` `COMPLETE` jobs, ranked by `finish_time`, and the default is 3. A job that has no `finish_time` yet is counted as the newest. Jobs in every other state (running, `FAILED`, `ABORTED`) are always exported. Nothing is remembered between refreshes, so the result is the same after an exporter restart, and a job that falls out of the newest few stops being exported. Set `completed_jobs_to_keep = 0` to export no `COMPLETE` jobs, or `100` to export all of them. With the default, a node with one namespace exports about 40 series for each `COMPLETE` job, so about 120 instead of about 4,000. Because the older jobs are no longer exported, `aerospike_backup_job` and `aerospike_restore_job` count only the jobs that are exported. To see the last successful backup after the series has gone, query a range, for example `max by (ns) (last_over_time(aerospike_backup_finish_time[30d]))`.
     ```toml
     [Aerospike]
     # Backup metrics allowlist, An empty list will include all metrics.
@@ -436,6 +439,9 @@ make release-docker-multi-arch
     # Restore metrics, to exclude or stop all metrics, use ["*"]
     # restore_metrics_allowlist = []
     # restore_metrics_blocklist = []
+
+    # Newest COMPLETE jobs exported per namespace. Not set means 3, 0 exports none.
+    # completed_jobs_to_keep = 3
     ```
 
 - To enable basic HTTP authentication and/or enable HTTPS between the Prometheus server and the exporter, use the below configurations keys,

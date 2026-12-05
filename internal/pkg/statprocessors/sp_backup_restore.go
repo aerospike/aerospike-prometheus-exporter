@@ -1,10 +1,13 @@
 package statprocessors
 
 import (
+	"math"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/aerospike/aerospike-prometheus-exporter/internal/pkg/commons"
+	"github.com/aerospike/aerospike-prometheus-exporter/internal/pkg/config"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -26,6 +29,10 @@ const (
 	// STAT_SOURCE_CONSISTENCY is the achieved consistency of the source backups a restore job has read so far, reported in restore-status.
 	// It is handled like achieved-consistency: a gauge valued by the level, labeled with the level.
 	STAT_SOURCE_CONSISTENCY = "source-consistency"
+
+	// STATE_COMPLETE is the state of a job that finished successfully. Only these jobs are limited to the
+	// newest completed_jobs_to_keep per namespace, see selectJobsToReport.
+	STATE_COMPLETE = "COMPLETE"
 
 	// BACKUP_RESTORE_MIN_BUILD is the first server build that reports backup-status and restore-status.
 	// Keep this at 8.2.1. For local testing against an 8.1.1 server, change it locally only and do
@@ -104,7 +111,10 @@ func (bw *BackupRestoreStatsProcessor) refreshJobs(context commons.ContextType, 
 
 	log.Tracef("%s-stats:%v", context, response)
 
+	// every record is parsed before any is emitted: whether a COMPLETE job is reported depends on the
+	// other COMPLETE jobs in the same response
 	jobRecords := strings.Split(response, ";")
+	records := make([]jobRecord, 0, len(jobRecords))
 
 	for i := range jobRecords {
 		stats := commons.ParseStats(jobRecords[i], ":")
@@ -120,6 +130,18 @@ func (bw *BackupRestoreStatsProcessor) refreshJobs(context commons.ContextType, 
 		if !hasJobID {
 			continue
 		}
+
+		records = append(records, jobRecord{stats: stats, fields: fields, jobID: jobID})
+	}
+
+	report := selectJobsToReport(context, records, config.Cfg.CompletedJobsToKeep())
+
+	for i := range records {
+		if !report[i] {
+			continue
+		}
+
+		stats, fields, jobID := records[i].stats, records[i].fields, records[i].jobID
 
 		labels := []string{commons.METRIC_LABEL_CLUSTER_NAME, commons.METRIC_LABEL_SERVICE, commons.METRIC_LABEL_NS, commons.METRIC_LABEL_JOB_ID}
 		labelValues := []string{bw.sharedState.ClusterName, bw.sharedState.Service, fields["ns"], jobID}
@@ -185,6 +207,92 @@ func (bw *BackupRestoreStatsProcessor) refreshJobs(context commons.ContextType, 
 	}
 
 	return allMetricsToSend
+}
+
+// jobRecord is one parsed job from a backup-status or restore-status response.
+type jobRecord struct {
+	stats  map[string]string // fields as the server printed them
+	fields map[string]string // the same fields with underscores read as hyphens
+	jobID  string
+}
+
+// selectJobsToReport returns, for each record, whether its job is reported.
+//
+// The server keeps a rolling list of its last 100 jobs, so a response mostly holds old COMPLETE jobs whose
+// values never change. Jobs in any other state (running, FAILED, ABORTED, or one this exporter does not know)
+// are always reported. COMPLETE jobs are grouped by namespace, and by kind for restore, and only the newest
+// `keep` of each group are reported. The newest is the one with the latest finish-time. A job with no
+// finish-time yet is the newest: the server can print COMPLETE a moment before it writes finish-time. So is
+// one whose finish-time cannot be read, which makes the order fall back to the server's own, newest first.
+// Equal finish-times keep the server's order for the same reason.
+//
+// Nothing is remembered between refreshes, so the result is the same after an exporter restart.
+func selectJobsToReport(context commons.ContextType, records []jobRecord, keep int) []bool {
+	report := make([]bool, len(records))
+	completed := make(map[string][]int)
+
+	for i := range records {
+		if !strings.EqualFold(strings.TrimSpace(records[i].fields["state"]), STATE_COMPLETE) {
+			report[i] = true
+			continue
+		}
+
+		group := records[i].fields["ns"] + "\x00" + valueOrEmpty(records[i].fields["kind"])
+		completed[group] = append(completed[group], i)
+	}
+
+	dropped := 0
+
+	for _, indexes := range completed {
+		// indexes are in response order, so a stable sort keeps that order between equal finish-times
+		sort.SliceStable(indexes, func(a, b int) bool {
+			return finishedAt(context, records[indexes[a]]) > finishedAt(context, records[indexes[b]])
+		})
+
+		kept := keep
+		if kept > len(indexes) {
+			kept = len(indexes)
+		}
+
+		for _, i := range indexes[:kept] {
+			report[i] = true
+		}
+
+		dropped += len(indexes) - kept
+	}
+
+	if dropped > 0 {
+		log.Tracef("%s-stats: %d older COMPLETE jobs not reported, newest %d per namespace kept", context, dropped, keep)
+	}
+
+	return report
+}
+
+// finishedAt is the job's finish-time in unix milliseconds. A job with no finish-time, "-", or one that
+// cannot be read sorts as the newest.
+func finishedAt(context commons.ContextType, record jobRecord) int64 {
+	value := record.fields["finish-time"]
+
+	if value == "" || value == "-" {
+		return math.MaxInt64
+	}
+
+	t, ok := parseServerTime(value)
+	if !ok {
+		log.Debugf("%s: unparseable finish-time %q on job %s", context, value, record.jobID)
+		return math.MaxInt64
+	}
+
+	return t.UnixMilli()
+}
+
+// valueOrEmpty reads a field the way appendLabelIfPresent does: "-" means the server had nothing to say.
+func valueOrEmpty(value string) string {
+	if value == "-" {
+		return ""
+	}
+
+	return value
 }
 
 // backupRestoreMetricType reads the stat's type from gauge_stats_list.toml. The name is matched with
@@ -304,6 +412,11 @@ func numericValue(stat string, value string) (float64, bool) {
 
 	pv, err := commons.TryConvert(value)
 	if err != nil {
+		return 0, false
+	}
+
+	// "inf" and "nan" parse as numbers, but they are text a stat could carry, not measurements
+	if math.IsNaN(pv) || math.IsInf(pv, 0) {
 		return 0, false
 	}
 

@@ -650,3 +650,59 @@ system_info_gauge_stats = ["MemTotal"]
 	})
 	assert.Contains(t, text, "missing.toml")
 }
+
+func TestCompletedJobsToKeepDefaultsToThree(t *testing.T) {
+	saveConfigState(t)
+
+	cfg, md := decodeConfig(t, `
+[Agent]
+[Aerospike]
+`)
+	cfg.ValidateAndUpdate(md)
+
+	assert.Nil(t, cfg.Aerospike.CompletedJobsToKeep)
+	assert.Equal(t, 3, cfg.CompletedJobsToKeep())
+	assert.Equal(t, DefaultCompletedJobsToKeep, cfg.CompletedJobsToKeep())
+}
+
+func TestCompletedJobsToKeepUsesConfiguredValue(t *testing.T) {
+	saveConfigState(t)
+
+	tests := []struct {
+		name     string
+		value    string
+		expected int
+	}{
+		{"one", "1", 1},
+		{"more than the default", "10", 10},
+		{"zero reports no completed jobs", "0", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, md := decodeConfig(t, `
+[Agent]
+[Aerospike]
+completed_jobs_to_keep = `+tt.value+`
+`)
+			cfg.ValidateAndUpdate(md)
+
+			require.NotNil(t, cfg.Aerospike.CompletedJobsToKeep)
+			assert.Equal(t, tt.expected, cfg.CompletedJobsToKeep())
+		})
+	}
+}
+
+func TestCompletedJobsToKeepRejectsNegativeValue(t *testing.T) {
+	saveConfigState(t)
+
+	cfg, md := decodeConfig(t, `
+[Agent]
+[Aerospike]
+completed_jobs_to_keep = -2
+`)
+	cfg.ValidateAndUpdate(md)
+
+	assert.Nil(t, cfg.Aerospike.CompletedJobsToKeep, "a negative value falls back to the default")
+	assert.Equal(t, DefaultCompletedJobsToKeep, cfg.CompletedJobsToKeep())
+}
