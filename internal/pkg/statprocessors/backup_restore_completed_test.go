@@ -1,6 +1,7 @@
 package statprocessors
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -304,4 +305,113 @@ func TestCompletedJobsEveryReportedJobKeepsItsStats(t *testing.T) {
 	for _, name := range []string{STAT_JOB, "achieved_consistency", "recs_backed_up", "progress_pct", "start_time", "finish_time", "backup-rps"} {
 		assert.True(t, names[name], "reported job is missing %s", name)
 	}
+}
+
+// TestCompletedJobsTopThreeAsJobsAccumulate follows one node over time. A job completes every day, so the
+// server's list grows by one each refresh, newest first. The same processor refreshes every time, and it
+// reports every job until there are more than three, then only the newest three.
+func TestCompletedJobsTopThreeAsJobsAccumulate(t *testing.T) {
+	// day n is a real COMPLETE record with the job-id suffixed -n and a finish_time of December n
+	completeOn := func(n int) string {
+		day := fmt.Sprintf("2026-12-%02d", n)
+		r := strings.Replace(capComplete1, "261205T061353-wyyf", fmt.Sprintf("261205T061353-wyyf-%d", n), 1)
+		return strings.Replace(r, "2026-12-05 06.22.03.207 UTC", day+" 06.22.03.207 UTC", 1)
+	}
+
+	bw := NewBackupRestoreStatsProcessor(backupState(t))
+
+	var serverList []string // newest first, as the server prints it
+
+	for n := 1; n <= 8; n++ {
+		serverList = append([]string{completeOn(n)}, serverList...)
+
+		var expected []string
+		for newest := n; newest >= 1 && len(expected) < 3; newest-- {
+			expected = append(expected, fmt.Sprintf("261205T061353-wyyf-%d", newest))
+		}
+
+		// two refreshes of the same response, like two scrapes: the answer does not change between them
+		for scrape := 1; scrape <= 2; scrape++ {
+			ids := reportedJobsFrom(t, bw, commons.CTX_BACKUP, joinRecords(serverList...))
+			assert.Equal(t, expected, ids, "after %d jobs, scrape %d", n, scrape)
+		}
+	}
+}
+
+// TestCompletedJobsTopThreeWithOnlyTheJobIDChanged is the same loop with the real record untouched except for
+// the -n added to the job-id, so every job has the same finish_time. The ranking then falls back to the
+// server's own order, newest first, and still keeps the first three.
+func TestCompletedJobsTopThreeWithOnlyTheJobIDChanged(t *testing.T) {
+	withSuffix := func(n int) string {
+		return strings.Replace(capComplete1, "261205T061353-wyyf", fmt.Sprintf("261205T061353-wyyf-%d", n), 1)
+	}
+
+	bw := NewBackupRestoreStatsProcessor(backupState(t))
+
+	var serverList []string
+
+	for n := 1; n <= 6; n++ {
+		serverList = append([]string{withSuffix(n)}, serverList...)
+
+		var expected []string
+		for newest := n; newest >= 1 && len(expected) < 3; newest-- {
+			expected = append(expected, fmt.Sprintf("261205T061353-wyyf-%d", newest))
+		}
+
+		assert.Equal(t, expected, reportedJobsFrom(t, bw, commons.CTX_BACKUP, joinRecords(serverList...)), "after %d jobs", n)
+	}
+}
+
+// TestCompletedJobsTopThreeWithAnAbortedJobInTheList runs the daily loop again, and an operator aborts a job
+// part way through. The real ABORTED record finished on 4 December between the COMPLETE jobs of the 3rd and the
+// 4th, so the server lists it there. From the moment it exists it is always reported, and the COMPLETE jobs
+// around it are still limited to the newest three.
+func TestCompletedJobsTopThreeWithAnAbortedJobInTheList(t *testing.T) {
+	const abortedID = "261204T033703-t1bq"
+
+	completeOn := func(n int) (string, string) {
+		id := fmt.Sprintf("261205T061353-wyyf-%d", n)
+		r := strings.Replace(capComplete1, "261205T061353-wyyf", id, 1)
+		return id, strings.Replace(r, "2026-12-05 06.22.03.207 UTC", fmt.Sprintf("2026-12-%02d 06.22.03.207 UTC", n), 1)
+	}
+
+	bw := NewBackupRestoreStatsProcessor(backupState(t))
+
+	// what the server prints, newest first; ids lists the same jobs so the expectation does not read the records
+	var serverList, ids []string
+
+	// the events in the order they happen: COMPLETE jobs on days 1 to 3, the abort on day 4, then COMPLETE jobs
+	// on days 4 to 8
+	days := []int{1, 2, 3, 0, 4, 5, 6, 7, 8} // 0 is the abort
+
+	for step, day := range days {
+		id, record := abortedID, capAborted
+		if day != 0 {
+			id, record = completeOn(day)
+		}
+
+		// the abort finished after day 3 and before day 4, and everything else is newer than what came before
+		serverList = append([]string{record}, serverList...)
+		ids = append([]string{id}, ids...)
+
+		// the newest three COMPLETE jobs, and the aborted job once it exists, in list order
+		var expected []string
+		completes := 0
+		for _, listed := range ids {
+			if listed == abortedID {
+				expected = append(expected, listed)
+				continue
+			}
+			if completes < 3 {
+				expected = append(expected, listed)
+				completes++
+			}
+		}
+
+		assert.Equal(t, expected, reportedJobsFrom(t, bw, commons.CTX_BACKUP, joinRecords(serverList...)), "step %d (day %d)", step+1, day)
+	}
+
+	// the final list holds 9 records: the aborted job and eight COMPLETE jobs, so four are reported
+	assert.Equal(t, []string{"261205T061353-wyyf-8", "261205T061353-wyyf-7", "261205T061353-wyyf-6", abortedID},
+		reportedJobsFrom(t, bw, commons.CTX_BACKUP, joinRecords(serverList...)))
 }
