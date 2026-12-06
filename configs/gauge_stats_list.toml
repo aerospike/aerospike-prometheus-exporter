@@ -97,6 +97,7 @@ restore_gauge_stats = [
 
 	# cold restore
 	"pids-in-scope",
+	"ref-time",
 	"missing-layout-nodes",
 	"n-done-nodes",
 	"pending-q-depth",

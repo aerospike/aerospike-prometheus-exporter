@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the release image, check that docker-entrypoint.sh writes a Secret
-# Agent setting or a backup and restore metric filter only when its environment
-# variable is set, then start that image against a Community server and scrape
+# Agent setting, a backup and restore metric filter or the completed job limit
+# only when its environment variable is set, then start that image against a Community server and scrape
 # /metrics.
 set -euo pipefail
 
@@ -25,7 +25,7 @@ fail() {
 	echo "----- rendered [Agent.SecretAgent] -----" >&2
 	printf '%s\n' "$2" | section >&2
 	echo "----- rendered metric filters -----" >&2
-	printf '%s\n' "$2" | grep -E '_metrics_(allow|block)list' >&2 || true
+	printf '%s\n' "$2" | grep -E '_metrics_(allow|block)list|completed_jobs_to_keep' >&2 || true
 	exit 1
 }
 
@@ -87,6 +87,25 @@ expect_active "$filters" 'backup_metrics_blocklist = \["bytes_\*"\]'
 expect_active "$filters" 'restore_metrics_allowlist = \["progress_pct","done"\]'
 expect_active "$filters" 'restore_metrics_blocklist = \["\*"\]'
 echo "Docker backup and restore filter rendering passed"
+
+# completed_jobs_to_keep is optional: unset leaves it commented, so the exporter uses its default of 3.
+# Any set value, including 0, is written as an active line.
+echo "completed jobs: default, COMPLETED_JOBS_TO_KEEP unset"
+expect_commented "$plain" completed_jobs_to_keep
+
+echo "completed jobs: COMPLETED_JOBS_TO_KEEP=0"
+keep_zero=$(render -e COMPLETED_JOBS_TO_KEEP=0)
+expect_active "$keep_zero" 'completed_jobs_to_keep = 0'
+
+echo "completed jobs: COMPLETED_JOBS_TO_KEEP=5"
+keep_five=$(render -e COMPLETED_JOBS_TO_KEEP=5)
+expect_active "$keep_five" 'completed_jobs_to_keep = 5'
+
+echo "completed jobs: setting it does not touch the filters"
+for key in backup_metrics_allowlist backup_metrics_blocklist restore_metrics_allowlist restore_metrics_blocklist; do
+	expect_commented "$keep_five" "$key"
+done
+echo "Docker completed jobs limit rendering passed"
 
 server=${APE_IT_DOCKER_SERVER:-7.2.0.11}
 echo "scrape: release image against aerospike/aerospike-server:${server}"

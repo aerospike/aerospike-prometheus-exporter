@@ -82,6 +82,7 @@ The image does not carry a finished `ape.toml`. When the container starts, `dock
 | `AGENT_PROMETHEUS`, `AGENT_OPEN_TELEMETRY` | `true`, `false` | Which outputs are on. The OpenTelemetry settings are the `AGENT_OTEL_*` variables |
 | `AGENT_SECRET_AGENT_ADDRESS`, `_PORT`, `_SOCKET_PATH`, `_TLS_NAME`, `_CA_FILE`, `_CERT_FILE`, `_KEY_FILE`, `_KEY_FILE_PASSPHRASE`, `_TIMEOUT` | unset | The Secret Agent connection (see [Secret Agent](#secret-agent)) |
 | `NAMESPACE_`, `SET_`, `NODE_`, `XDR_`, `JOB_`, `SINDEX_`, `BACKUP_`, `RESTORE_` `METRICS_ALLOWLIST` and `METRICS_BLOCKLIST` | unset | Metric allow and block lists. Each value is a list of quoted names, for example `NAMESPACE_METRICS_ALLOWLIST='"ns1","ns2"'` or `BACKUP_METRICS_ALLOWLIST='"progress_pct","recs_*"'` |
+| `COMPLETED_JOBS_TO_KEEP` | unset (3) | How many of the newest `COMPLETE` backup and restore jobs, per namespace and per restore kind, are exported, see the in-server backup and restore notes below |
 
 `docker-entrypoint.sh` and `configs/ape.toml.template` list every variable. The secret-valued variables (`AS_AUTH_PASSWORD`, `BASIC_AUTH_PASSWORD`, the certificate and key variables, and the OpenTelemetry headers) accept the same forms as `ape.toml`: a plain value, `file:`, `env:`, `env-b64:`, `b64:`, `secrets:` and `secrets:b64:`.
 
@@ -416,6 +417,8 @@ make release-docker-multi-arch
     ```
 
 - In-server backup and restore metrics come from the `backup-status` and `restore-status` info commands (Aerospike 8.2.1 and above). Filter them with their own allowlist and blocklist. Patterns match the stat name exactly as the server prints it (for example `recs_backed_up` or `bytes_*`; settings such as `backup-rps` keep their hyphens), not the exported metric name `aerospike_backup_recs_backed_up`. Three stats are exported as gauges by the exporter and can be matched as well: `job` (exported as `aerospike_backup_job` / `aerospike_restore_job`, one series per job labeled with its `state`) `achieved_consistency` (exported as `aerospike_backup_achieved_consistency`: 0 for `-`, 1 for fuzzy, 2 for strict), and `source_consistency` (exported as `aerospike_restore_source_consistency`, with the same levels). As with the other lists, the blocklist wins when a stat matches both.
+
+    The server keeps a rolling list of its last 100 backup and restore jobs, so most of a response is old `COMPLETE` jobs whose values never change. The exporter limits those: per namespace, and per restore kind, it exports only the newest `completed_jobs_to_keep` `COMPLETE` jobs, ranked by `finish_time`, and the default is 3. A job that has no `finish_time` yet is counted as the newest. Jobs in every other state (running, `FAILED`, `ABORTED`) are always exported. Nothing is remembered between refreshes, so the result is the same after an exporter restart, and a job that falls out of the newest few stops being exported. Set `completed_jobs_to_keep = 0` to export no `COMPLETE` jobs, or `100` to export all of them. With the default, a node with one namespace exports about 40 series for each `COMPLETE` job, so about 120 instead of about 4,000. Because the older jobs are no longer exported, `aerospike_backup_job` and `aerospike_restore_job` count only the jobs that are exported. To see the last successful backup after the series has gone, query a range, for example `max by (ns) (last_over_time(aerospike_backup_finish_time[30d]))`.
     ```toml
     [Aerospike]
     # Backup metrics allowlist, An empty list will include all metrics.
@@ -436,6 +439,9 @@ make release-docker-multi-arch
     # Restore metrics, to exclude or stop all metrics, use ["*"]
     # restore_metrics_allowlist = []
     # restore_metrics_blocklist = []
+
+    # Newest COMPLETE jobs exported per namespace, and per restore kind. Not set means 3, 0 exports none.
+    # completed_jobs_to_keep = 3
     ```
 
 - To enable basic HTTP authentication and/or enable HTTPS between the Prometheus server and the exporter, use the below configurations keys,
@@ -566,7 +572,7 @@ cert_file = "secrets:b64:APE:Cert"
 
 `make test-integration-versions` starts a Community server with the image's own configuration, runs the exporter, and waits until `/metrics` shows `aerospike_node_up` 1 plus a namespace stat and a node stat. Server 5.7 uses the image's file-backed device namespace, because that image rejects `file` inside `storage-engine memory`. The default tag is `7.2.0.11`. Set `APE_IT_SERVER_VERSIONS` to a space-separated list of tags to scrape more than one release. The Integrations server versions workflow scrapes 5.7, 6.4, 7.2, 8.0, 8.1, and 8.2 on pull requests to master and dev, and nightly at 03:00 UTC. The Integration workflow scrapes 7.2 on branch pushes.
 
-`make test-integration-docker` builds the image from the Dockerfile. It checks the rendered `ape.toml`: a Secret Agent key is active only when its environment variable is set, and the other Secret Agent keys stay commented. It then starts that image against a Community server. The image entrypoint renders `ape.toml` from `AS_HOST`, and the test waits until `/metrics` shows `aerospike_node_up` 1 plus a namespace stat and a node stat. The default server tag is `7.2.0.11`. Set `APE_IT_DOCKER_SERVER` to scrape a different tag.
+`make test-integration-docker` builds the image from the Dockerfile. It checks the rendered `ape.toml`: a Secret Agent key is active only when its environment variable is set, and the other Secret Agent keys stay commented. The same holds for the backup and restore filters and for `completed_jobs_to_keep`: unset leaves the key commented, and `COMPLETED_JOBS_TO_KEEP=0` or `=5` writes it as an active line. It then starts that image against a Community server. The image entrypoint renders `ape.toml` from `AS_HOST`, and the test waits until `/metrics` shows `aerospike_node_up` 1 plus a namespace stat and a node stat. The default server tag is `7.2.0.11`. Set `APE_IT_DOCKER_SERVER` to scrape a different tag.
 
 `make test-integration-secret-agent` starts Secret Agent with its file backend. Two exporters are started from `ape.toml` files: `ci/secret-agent/ape.toml` connects to Secret Agent over TCP, and `ci/secret-agent/ape-uds.toml` connects over a Unix socket. That suite generates TLS material at runtime and does not commit certificates or private keys. The same runtime material is stored for Secret Agent as text and as base64, then fetched with `secrets:` and `secrets:b64:` and used for a mutual-TLS handshake.
 

@@ -270,6 +270,11 @@
       # restore_metrics_allowlist = []
       # restore_metrics_blocklist = []
 
+      # The server lists its last 100 backup and restore jobs. Only the newest COMPLETE jobs per namespace,
+      # and per restore kind (ranked by finish time), are exported; jobs in any other state (running, FAILED, ABORTED) always are.
+      # Not set means 3. 0 exports no COMPLETE jobs, and a value of 100 or more exports all of them.
+      # completed_jobs_to_keep = 3
+
       # interval in minutes to send index-pressure command to server
       # NOTE: 0 means disable, never send the command
       index_pressure_stats_fetch_interval = 10
