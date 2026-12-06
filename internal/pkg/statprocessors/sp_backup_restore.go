@@ -190,6 +190,13 @@ func (bw *BackupRestoreStatsProcessor) refreshJobs(context commons.ContextType, 
 				continue
 			}
 
+			// a stat name the exporters cannot use is skipped, not exported: the OTel executor stops the whole
+			// exporter when it cannot create an instrument, and Prometheus would reject the series
+			if !isUsableStatName(stat) {
+				log.Debugf("%s: skipping stat %q, its name cannot be used as a metric name", context, stat)
+				continue
+			}
+
 			asMetric, exists := metrics[stat]
 
 			if !exists {
@@ -303,6 +310,25 @@ func backupRestoreMetricType(context commons.ContextType, stat string) commons.M
 	}
 
 	return commons.MetricTypeCounter
+}
+
+// isUsableStatName reports whether a server stat name can become a metric name in both Prometheus and
+// OpenTelemetry. The names of the stats known today are letters, digits, underscores and hyphens, and anything
+// else (brackets, spaces, colons, non-ASCII letters) means a field this exporter does not understand.
+func isUsableStatName(stat string) bool {
+	if stat == "" {
+		return false
+	}
+
+	for _, r := range stat {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // fieldKey is a field's name with underscores read as hyphens. Earlier builds print every field with

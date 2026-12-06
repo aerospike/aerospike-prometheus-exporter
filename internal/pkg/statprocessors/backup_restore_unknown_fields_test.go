@@ -14,7 +14,7 @@ import (
 func TestUnknownFieldsDoNotBreakKnownOnes(t *testing.T) {
 	record := "job-id=u1:ns=test:kind=cold:state=SOMETHING_NEW:progress_pct=42.50:applied=7:" +
 		"brand_new_counter=12:brand-new-setting=3:brand_new_flag=true:brand_new_text=hello world:" +
-		"brand_new_empty=:brand_new_dash=-:odd.name[0]=5:with space=6:no_equals_sign:=novalue:" +
+		"brand_new_empty=:brand_new_dash=-:odd.name[0]=5:with space=6:brand_new_Ü=7:no_equals_sign:=novalue:" +
 		"brand_new_enum=strict:error_reason=disk error: no space left=really:restore-future-rps=100"
 
 	for _, context := range []commons.ContextType{commons.CTX_BACKUP, commons.CTX_RESTORE} {
@@ -59,6 +59,12 @@ func TestUnknownFieldsDoNotBreakKnownOnes(t *testing.T) {
 			flag, ok := byJobAndName["u1/brand_new_flag"]
 			require.True(t, ok)
 			assert.Equal(t, 1.0, flag.Value)
+
+			// names that cannot be a metric name are skipped, whatever their value
+			for _, name := range []string{"odd.name[0]", "with space", "brand_new_Ü"} {
+				_, ok = byJobAndName["u1/"+name]
+				assert.False(t, ok, name)
+			}
 
 			// text, empty and dash values, and fragments that are not key=value, are skipped
 			for _, name := range []string{"brand_new_text", "brand_new_empty", "brand_new_dash", "brand_new_enum", "error_reason"} {
