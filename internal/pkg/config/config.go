@@ -13,8 +13,8 @@ import (
 
 var Cfg Config
 
-// DefaultCompletedJobsToKeep is how many of the newest COMPLETE backup and restore jobs are reported per
-// namespace when completed_jobs_to_keep is not set in ape.toml.
+// DefaultCompletedJobsToKeep is how many of the newest COMPLETE backup and restore jobs are reported
+// per namespace, and per restore kind, when completed_jobs_to_keep is not set in ape.toml.
 const DefaultCompletedJobsToKeep = 3
 
 // CompletedJobsToKeep returns completed_jobs_to_keep from ape.toml, or DefaultCompletedJobsToKeep when it
@@ -170,7 +170,7 @@ type Config struct {
 
 		RestoreMetricsAllowlistEnabled bool
 
-		// Number of the newest COMPLETE backup and restore jobs reported per namespace.
+		// Number of the newest COMPLETE backup and restore jobs reported per namespace, and per restore kind.
 		// Jobs in any other state are always reported. Unset means DefaultCompletedJobsToKeep, 0 means none.
 		CompletedJobsToKeep *int `toml:"completed_jobs_to_keep"`
 
@@ -297,7 +297,7 @@ func (c *Config) ValidateAndUpdate(md toml.MetaData) {
 		c.Aerospike.CompletedJobsToKeep = nil
 	}
 
-	log.Infof("Backup and restore: reporting the newest %d COMPLETE jobs per namespace", c.CompletedJobsToKeep())
+	log.Infof("Backup and restore: reporting the newest %d COMPLETE jobs per namespace, and per restore kind", c.CompletedJobsToKeep())
 }
 
 func (c *Config) validateOtelConfigs() {

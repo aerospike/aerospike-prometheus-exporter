@@ -31,7 +31,7 @@ const (
 	STAT_SOURCE_CONSISTENCY = "source-consistency"
 
 	// STATE_COMPLETE is the state of a job that finished successfully. Only these jobs are limited to the
-	// newest completed_jobs_to_keep per namespace, see selectJobsToReport.
+	// newest completed_jobs_to_keep per namespace, and per restore kind, see selectJobsToReport.
 	STATE_COMPLETE = "COMPLETE"
 
 	// BACKUP_RESTORE_MIN_BUILD is the first server build that reports backup-status and restore-status.
@@ -227,7 +227,7 @@ type jobRecord struct {
 //
 // The server keeps a rolling list of its last 100 jobs, so a response mostly holds old COMPLETE jobs whose
 // values never change. Jobs in any other state (running, FAILED, ABORTED, or one this exporter does not know)
-// are always reported. COMPLETE jobs are grouped by namespace, and by kind for restore, and only the newest
+// are always reported. COMPLETE jobs are grouped per namespace, and per restore kind, and only the newest
 // `keep` of each group are reported. The newest is the one with the latest finish-time. A job with no
 // finish-time yet is the newest: the server can print COMPLETE a moment before it writes finish-time. So is
 // one whose finish-time cannot be read, which makes the order fall back to the server's own, newest first.
@@ -269,7 +269,7 @@ func selectJobsToReport(context commons.ContextType, records []jobRecord, keep i
 	}
 
 	if dropped > 0 {
-		log.Tracef("%s-stats: %d older COMPLETE jobs not reported, newest %d per namespace kept", context, dropped, keep)
+		log.Tracef("%s-stats: %d older COMPLETE jobs not reported, newest %d per namespace, and per restore kind, kept", context, dropped, keep)
 	}
 
 	return report
