@@ -152,9 +152,10 @@ func TestStartupFailures(t *testing.T) {
 			want:  []string{"Failed to load server certificate and key"},
 		},
 		{
-			name:  "unknown Secret Agent alias",
-			agent: agentTLS(pemPrefix()+"NoSuchAlias:cert_file", pemRef("key_file_plain"), "", ""),
-			want:  []string{"failed to resolve Agent.cert_file", "resource not found"},
+			name:   "unknown Secret Agent alias",
+			agent:  agentTLS(pemPrefix()+"NoSuchAlias:cert_file", pemRef("key_file_plain"), "", ""),
+			want:   []string{"failed to resolve Agent.cert_file", "check its source and reference"},
+			reject: []string{"NoSuchAlias", "resource not found"}, // the startup error does not echo the reference or the cause
 		},
 		{
 			name:  "missing key in the secret",
@@ -279,7 +280,7 @@ func TestStartupWaitsForSecretAgent(t *testing.T) {
 		elapsed := time.Since(start)
 
 		require.Contains(t, out, "failed to resolve Agent.cert_file")
-		require.Contains(t, out, "connection refused")
+		require.Contains(t, out, "the Secret Agent could not be reached")
 		require.GreaterOrEqual(t, elapsed, 25*time.Second, "the window is about 30s")
 		require.Less(t, elapsed, 60*time.Second)
 	})
