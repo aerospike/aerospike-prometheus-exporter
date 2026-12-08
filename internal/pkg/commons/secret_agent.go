@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aerospike/aerospike-prometheus-exporter/internal/pkg/config"
@@ -152,10 +154,25 @@ func resolveSecretField(name, value string, isCert bool) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to resolve %s: %w", name, err)
+		// Neither the cause nor the reference is returned: both can echo what the setting holds (a file path, a
+		// variable name or a secrets: key), and this error is logged at startup. The hint comes from the kind of
+		// the error and never from its text.
+		return fmt.Errorf("failed to resolve %s, %s", name, secretFailureHint(err))
 	}
 
 	return nil
+}
+
+// secretFailureHint is a fixed sentence for the kind of failure. It is chosen by looking at the error, and
+// nothing from the error is copied into it.
+func secretFailureHint(err error) string {
+	var opErr *net.OpError
+
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr) {
+		return "the Secret Agent could not be reached"
+	}
+
+	return "check its source and reference"
 }
 
 func fetchConfiguredSecret(reference string) ([]byte, error) {
@@ -183,8 +200,9 @@ func fetchConfiguredSecret(reference string) ([]byte, error) {
 	policy := secretagent.RetryPolicy{
 		Until:    until,
 		Interval: startupRetryInterval,
-		OnRetry: func(err error) {
-			log.Warnf("Secret Agent is not reachable yet, retrying: %s", err)
+		// the error is not logged: it carries the endpoint, the resource:key reference and the cause
+		OnRetry: func(error) {
+			log.Warn("Secret Agent is not reachable yet, retrying")
 		},
 	}
 

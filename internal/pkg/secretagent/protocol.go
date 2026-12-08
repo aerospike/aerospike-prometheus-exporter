@@ -11,6 +11,9 @@ import (
 // magic is the Secret Agent header marker. Aerospike Server uses the same value.
 const magic uint32 = 0x51dec1cc
 
+// maxRequestBody bounds the JSON request. A resource and key name are short, so this only rejects a bad input.
+const maxRequestBody = 64 * 1024
+
 // maxResponseBody is large enough for PEM material and small enough to reject a hostile length.
 const maxResponseBody = 256 * 1024
 
@@ -29,6 +32,10 @@ func EncodeRequest(resource, key string) ([]byte, error) {
 	body, err := json.Marshal(request{Resource: resource, SecretKey: key})
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode secret agent request: %w", err)
+	}
+
+	if len(body) > maxRequestBody {
+		return nil, fmt.Errorf("secret agent request exceeds %d bytes", maxRequestBody)
 	}
 
 	payload := make([]byte, 8+len(body))

@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -102,7 +103,10 @@ func TestFetchFailures(t *testing.T) {
 		})
 		client := newTestClient(t, RawConfig{Address: "127.0.0.1", Port: portOf(t, ln)}, nil)
 		_, err := client.Fetch(context.Background(), "APE", "Missing")
-		require.ErrorContains(t, err, "resource not found")
+		require.EqualError(t, errors.Unwrap(err), "resource not found", "the cause stays reachable")
+		require.NotContains(t, err.Error(), "resource not found", "the message does not carry the cause")
+		require.NotContains(t, err.Error(), "Missing", "the message does not carry the reference")
+		require.NotContains(t, err.Error(), "127.0.0.1", "the message does not carry the endpoint")
 		require.NotContains(t, err.Error(), "super-secret-value")
 		require.False(t, IsRetryable(err), "an agent error will not change on retry")
 	})
@@ -123,6 +127,9 @@ func TestFetchFailures(t *testing.T) {
 		_, err = client.Fetch(context.Background(), "APE", "DbPassword")
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "DbPasswordValue")
+		require.NotContains(t, err.Error(), "DbPassword", "the message does not carry the reference")
+		require.NotContains(t, err.Error(), addr, "the message does not carry the endpoint")
+		require.NotContains(t, err.Error(), "connection refused", "the message does not carry the cause")
 		require.True(t, IsRetryable(err), "a refused connection means the agent may still be starting")
 	})
 
