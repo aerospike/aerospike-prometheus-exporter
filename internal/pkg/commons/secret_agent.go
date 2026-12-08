@@ -152,10 +152,26 @@ func resolveSecretField(name, value string, isCert bool) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to resolve %s: %w", name, err)
+		return &secretFieldError{name: name, cause: err}
 	}
 
 	return nil
+}
+
+// secretFieldError names the setting whose secret could not be resolved. Error() gives only that name: the
+// cause can echo the reference (a file path, a variable name or a secrets: key), and this error is logged at
+// startup. The cause stays reachable through Unwrap, so errors.Is still finds, for example, a refused connection.
+type secretFieldError struct {
+	name  string
+	cause error
+}
+
+func (e *secretFieldError) Error() string {
+	return "failed to resolve " + e.name + ", check its source and reference"
+}
+
+func (e *secretFieldError) Unwrap() error {
+	return e.cause
 }
 
 func fetchConfiguredSecret(reference string) ([]byte, error) {

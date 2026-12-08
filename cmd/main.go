@@ -32,8 +32,9 @@ func main() {
 
 	// initialize configs and gauge-stats
 	config.InitConfig(*configFile)
+	// the cause is not logged: the Secret Agent settings include passphrases and credentials
 	if err := initSecretAgent(); err != nil {
-		log.Fatalf("Failed to initialize Secret Agent: %s", err)
+		log.Fatalf("Failed to initialize Secret Agent, check the [Agent.SecretAgent] section of ape.toml")
 	}
 
 	if err := commons.ResolveStartupSecrets(); err != nil {

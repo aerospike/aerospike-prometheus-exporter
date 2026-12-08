@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -532,7 +533,9 @@ func TestResolveStartupSecretsDoesNotRetryOtherErrors(t *testing.T) {
 
 	start := time.Now()
 	err := ResolveStartupSecrets()
-	require.ErrorContains(t, err, "not found")
+	require.ErrorContains(t, err, "Aerospike.user")
+	require.NotContains(t, err.Error(), "Missing", "the reference is not echoed back")
+	require.ErrorContains(t, errors.Unwrap(err), "not found", "the cause is still reachable")
 	require.Equal(t, 1, fetcher.calls)
 	require.Less(t, time.Since(start), time.Second)
 
@@ -541,7 +544,8 @@ func TestResolveStartupSecretsDoesNotRetryOtherErrors(t *testing.T) {
 	RegisterSecretAgent(fetcher)
 	config.Cfg.Aerospike.User = "secrets:b64:APE:Bad"
 	err = ResolveStartupSecrets()
-	require.ErrorContains(t, err, "not valid base64")
+	require.ErrorContains(t, err, "Aerospike.user")
+	require.ErrorContains(t, errors.Unwrap(err), "not valid base64", "the cause is still reachable")
 	require.Equal(t, 1, fetcher.calls)
 }
 
