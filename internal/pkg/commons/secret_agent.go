@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aerospike/aerospike-prometheus-exporter/internal/pkg/config"
@@ -152,26 +154,25 @@ func resolveSecretField(name, value string, isCert bool) error {
 	}
 
 	if err != nil {
-		return &secretFieldError{name: name, cause: err}
+		// Neither the cause nor the reference is returned: both can echo what the setting holds (a file path, a
+		// variable name or a secrets: key), and this error is logged at startup. The hint comes from the kind of
+		// the error and never from its text.
+		return fmt.Errorf("failed to resolve %s, %s", name, secretFailureHint(err))
 	}
 
 	return nil
 }
 
-// secretFieldError names the setting whose secret could not be resolved. Error() gives only that name: the
-// cause can echo the reference (a file path, a variable name or a secrets: key), and this error is logged at
-// startup. The cause stays reachable through Unwrap, so errors.Is still finds, for example, a refused connection.
-type secretFieldError struct {
-	name  string
-	cause error
-}
+// secretFailureHint is a fixed sentence for the kind of failure. It is chosen by looking at the error, and
+// nothing from the error is copied into it.
+func secretFailureHint(err error) string {
+	var opErr *net.OpError
 
-func (e *secretFieldError) Error() string {
-	return "failed to resolve " + e.name + ", check its source and reference"
-}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr) {
+		return "the Secret Agent could not be reached"
+	}
 
-func (e *secretFieldError) Unwrap() error {
-	return e.cause
+	return "check its source and reference"
 }
 
 func fetchConfiguredSecret(reference string) ([]byte, error) {

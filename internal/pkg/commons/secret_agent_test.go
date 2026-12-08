@@ -10,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -517,7 +516,7 @@ func TestResolveStartupSecretsRetryWindowIsShared(t *testing.T) {
 	start := time.Now()
 	err := ResolveStartupSecrets()
 	require.ErrorContains(t, err, "Aerospike.user")
-	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	require.ErrorContains(t, err, "the Secret Agent could not be reached")
 	require.Less(t, time.Since(start), time.Second, "the first secret uses the window and the run stops there")
 
 	callsAfterFirst := fetcher.calls
@@ -534,8 +533,9 @@ func TestResolveStartupSecretsDoesNotRetryOtherErrors(t *testing.T) {
 	start := time.Now()
 	err := ResolveStartupSecrets()
 	require.ErrorContains(t, err, "Aerospike.user")
+	require.ErrorContains(t, err, "check its source and reference")
 	require.NotContains(t, err.Error(), "Missing", "the reference is not echoed back")
-	require.ErrorContains(t, errors.Unwrap(err), "not found", "the cause is still reachable")
+	require.NotContains(t, err.Error(), "not found", "the cause text is not echoed back")
 	require.Equal(t, 1, fetcher.calls)
 	require.Less(t, time.Since(start), time.Second)
 
@@ -545,7 +545,8 @@ func TestResolveStartupSecretsDoesNotRetryOtherErrors(t *testing.T) {
 	config.Cfg.Aerospike.User = "secrets:b64:APE:Bad"
 	err = ResolveStartupSecrets()
 	require.ErrorContains(t, err, "Aerospike.user")
-	require.ErrorContains(t, errors.Unwrap(err), "not valid base64", "the cause is still reachable")
+	require.ErrorContains(t, err, "check its source and reference")
+	require.NotContains(t, err.Error(), "not valid base64", "the cause text is not echoed back")
 	require.Equal(t, 1, fetcher.calls)
 }
 
