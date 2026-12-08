@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -103,4 +104,15 @@ func responseFrame(t *testing.T, body string) []byte {
 	copy(frame[8:], body)
 
 	return frame
+}
+
+// TestEncodeRejectsOversizedRequest checks that a request too large to be a valid reference is refused before
+// its payload is allocated.
+func TestEncodeRejectsOversizedRequest(t *testing.T) {
+	_, err := EncodeRequest("resource", strings.Repeat("k", maxRequestBody))
+	require.ErrorContains(t, err, "exceeds")
+
+	payload, err := EncodeRequest("resource", "key")
+	require.NoError(t, err)
+	require.NotEmpty(t, payload)
 }
