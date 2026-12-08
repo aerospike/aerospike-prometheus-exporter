@@ -86,27 +86,27 @@ func (c *secretAgentClient) Fetch(ctx context.Context, resource, key string) ([]
 
 	conn, err := c.dial(ctx)
 	if err != nil {
-		return nil, c.wrap(resource, key, "dial", err)
+		return nil, c.wrap("dial", err)
 	}
 
 	defer func() { _ = conn.Close() }()
 
 	payload, err := EncodeRequest(resource, key)
 	if err != nil {
-		return nil, c.wrap(resource, key, "encode", err)
+		return nil, c.wrap("encode", err)
 	}
 
 	if err = conn.SetDeadline(deadline); err != nil {
-		return nil, c.wrap(resource, key, "write", err)
+		return nil, c.wrap("write", err)
 	}
 
 	if err = writeFull(conn, payload); err != nil {
-		return nil, c.wrap(resource, key, "write", err)
+		return nil, c.wrap("write", err)
 	}
 
 	secret, err := DecodeResponse(conn)
 	if err != nil {
-		return nil, c.wrap(resource, key, "read", err)
+		return nil, c.wrap("read", err)
 	}
 
 	return secret, nil
@@ -127,8 +127,23 @@ func (c *secretAgentClient) dial(ctx context.Context) (net.Conn, error) {
 	return dialer.DialContext(ctx, network, c.endpoint)
 }
 
-func (c *secretAgentClient) wrap(resource, key, op string, err error) error {
-	return fmt.Errorf("secret agent %s %s: failed to %s %s:%s: %w", c.mode, c.endpoint, op, resource, key, err)
+// fetchError describes a failed attempt without the endpoint, the resource:key reference or the
+// underlying message, so that printing it cannot leak them. The cause stays reachable through
+// Unwrap for errors.Is and errors.As.
+type fetchError struct {
+	mode Mode
+	op   string
+	err  error
+}
+
+func (e *fetchError) Error() string {
+	return fmt.Sprintf("secret agent %s: failed to %s", e.mode, e.op)
+}
+
+func (e *fetchError) Unwrap() error { return e.err }
+
+func (c *secretAgentClient) wrap(op string, err error) error {
+	return &fetchError{mode: c.mode, op: op, err: err}
 }
 
 func writeFull(conn net.Conn, payload []byte) error {
