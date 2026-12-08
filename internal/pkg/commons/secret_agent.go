@@ -200,8 +200,9 @@ func fetchConfiguredSecret(reference string) ([]byte, error) {
 	policy := secretagent.RetryPolicy{
 		Until:    until,
 		Interval: startupRetryInterval,
-		OnRetry: func(err error) {
-			log.Warnf("Secret Agent is not reachable yet, retrying: %s", err)
+		// the error is not logged: it carries the endpoint, the resource:key reference and the cause
+		OnRetry: func(error) {
+			log.Warn("Secret Agent is not reachable yet, retrying")
 		},
 	}
 

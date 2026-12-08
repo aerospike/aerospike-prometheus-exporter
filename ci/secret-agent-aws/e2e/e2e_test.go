@@ -269,7 +269,7 @@ func TestStartupWaitsForSecretAgent(t *testing.T) {
 		ape.waitListening(t)
 
 		requireMetricsOK(t, ape.addr, caPool(t, "ca.crt"), nil)
-		require.Contains(t, ape.out.String(), "not reachable yet, retrying")
+		requireRetryLogIsGeneric(t, ape.out.String(), port)
 	})
 
 	t.Run("agent never appears", func(t *testing.T) {
@@ -281,9 +281,29 @@ func TestStartupWaitsForSecretAgent(t *testing.T) {
 
 		require.Contains(t, out, "failed to resolve Agent.cert_file")
 		require.Contains(t, out, "the Secret Agent could not be reached")
+		requireRetryLogIsGeneric(t, out, port)
 		require.GreaterOrEqual(t, elapsed, 25*time.Second, "the window is about 30s")
 		require.Less(t, elapsed, 60*time.Second)
 	})
+}
+
+// requireRetryLogIsGeneric checks the retry message is present and that it leaks neither
+// the resource:key reference, the agent endpoint nor the connection error.
+func requireRetryLogIsGeneric(t *testing.T, out string, port int) {
+	t.Helper()
+
+	require.Contains(t, out, "Secret Agent is not reachable yet, retrying")
+
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "not reachable yet") {
+			continue
+		}
+
+		require.NotContains(t, line, "connection refused")
+		require.NotContains(t, line, resource+":")
+		require.NotContains(t, line, "cert_file")
+		require.NotContains(t, line, fmt.Sprintf("127.0.0.1:%d", port))
+	}
 }
 
 func pemPrefix() string {
