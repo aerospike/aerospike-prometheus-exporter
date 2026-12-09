@@ -7,10 +7,26 @@ import (
 	"github.com/BurntSushi/toml"
 
 	aslog "github.com/aerospike/aerospike-client-go/v8/logger"
+	"github.com/aerospike/aerospike-prometheus-exporter/internal/pkg/secretagent"
 	log "github.com/sirupsen/logrus"
 )
 
 var Cfg Config
+
+// DefaultCompletedJobsToKeep is how many of the newest COMPLETE backup and restore jobs are reported
+// per namespace, and per restore kind, when completed_jobs_to_keep is not set in ape.toml.
+const DefaultCompletedJobsToKeep = 3
+
+// CompletedJobsToKeep returns completed_jobs_to_keep from ape.toml, or DefaultCompletedJobsToKeep when it
+// is not set. It is a pointer in the config so that an explicit 0 (report no completed jobs) can be told
+// apart from an unset value.
+func (c *Config) CompletedJobsToKeep() int {
+	if c.Aerospike.CompletedJobsToKeep == nil {
+		return DefaultCompletedJobsToKeep
+	}
+
+	return *c.Aerospike.CompletedJobsToKeep
+}
 
 // Config represents the aerospike-prometheus-exporter configuration
 type Config struct {
@@ -37,6 +53,18 @@ type Config struct {
 
 		BasicAuthUsername string `toml:"basic_auth_username"`
 		BasicAuthPassword string `toml:"basic_auth_password"`
+
+		SecretAgent struct {
+			Address           string `toml:"address"`
+			Port              uint16 `toml:"port"`
+			SocketPath        string `toml:"socket_path"`
+			TLSName           string `toml:"tls_name"`
+			CAFile            string `toml:"ca_file"`
+			CertFile          string `toml:"cert_file"`
+			KeyFile           string `toml:"key_file"`
+			KeyFilePassphrase string `toml:"key_file_passphrase"`
+			Timeout           uint16 `toml:"timeout"`
+		} `toml:"SecretAgent"`
 
 		Otel struct {
 			ServiceName             string            `toml:"service_name"`
@@ -129,6 +157,22 @@ type Config struct {
 		SindexMetricsBlocklist []string `toml:"sindex_metrics_blocklist"`
 
 		SindexMetricsAllowlistEnabled bool
+
+		// Backup metrics allow/block
+		BackupMetricsAllowlist []string `toml:"backup_metrics_allowlist"`
+		BackupMetricsBlocklist []string `toml:"backup_metrics_blocklist"`
+
+		BackupMetricsAllowlistEnabled bool
+
+		// Restore metrics allow/block
+		RestoreMetricsAllowlist []string `toml:"restore_metrics_allowlist"`
+		RestoreMetricsBlocklist []string `toml:"restore_metrics_blocklist"`
+
+		RestoreMetricsAllowlistEnabled bool
+
+		// Number of the newest COMPLETE backup and restore jobs reported per namespace, and per restore kind.
+		// Jobs in any other state are always reported. Unset means DefaultCompletedJobsToKeep, 0 means none.
+		CompletedJobsToKeep *int `toml:"completed_jobs_to_keep"`
 
 		// knob to disable sindex metrics collection (for internal use only, will be deprecated)
 		DisableSindexMetrics bool `toml:"disable_sindex_metrics"`
@@ -246,6 +290,14 @@ func (c *Config) ValidateAndUpdate(md toml.MetaData) {
 	}
 
 	log.Infof("Index pressure stats fetch interval: %d minutes", c.Aerospike.IndexPressureStatsFetchInterval)
+
+	if c.Aerospike.CompletedJobsToKeep != nil && *c.Aerospike.CompletedJobsToKeep < 0 {
+		log.Warnf("In Aerospike section, completed_jobs_to_keep cannot be negative (%d), using the default of %d",
+			*c.Aerospike.CompletedJobsToKeep, DefaultCompletedJobsToKeep)
+		c.Aerospike.CompletedJobsToKeep = nil
+	}
+
+	log.Infof("Backup and restore: reporting the newest %d COMPLETE jobs per namespace, and per restore kind", c.CompletedJobsToKeep())
 }
 
 func (c *Config) validateOtelConfigs() {
@@ -291,6 +343,15 @@ func (c *Config) FetchCloudInfo(md toml.MetaData) {
 		cloudLabels := CollectCloudDetails()
 		log.Debugf("Adding Cloud Info to Metric Labels %s", cloudLabels)
 
+		if len(cloudLabels) == 0 {
+			return
+		}
+
+		// labels is omitted from the toml when cloud_provider is set on its own.
+		if c.Agent.MetricLabels == nil {
+			c.Agent.MetricLabels = make(map[string]string)
+		}
+
 		for k, v := range cloudLabels {
 
 			if len(v) == 0 {
@@ -324,6 +385,23 @@ func (c *Config) FetchKubernetesInfo(md toml.MetaData) {
 	}
 }
 
+// SecretAgentConfigs returns the raw [Agent.SecretAgent] block for validation and client setup.
+func (c *Config) SecretAgentConfigs() secretagent.RawConfig {
+	settings := c.Agent.SecretAgent
+
+	return secretagent.RawConfig{
+		Address:           settings.Address,
+		Port:              settings.Port,
+		SocketPath:        settings.SocketPath,
+		TLSName:           settings.TLSName,
+		CAFile:            settings.CAFile,
+		CertFile:          settings.CertFile,
+		KeyFile:           settings.KeyFile,
+		KeyFilePassphrase: settings.KeyFilePassphrase,
+		TimeoutSeconds:    settings.Timeout,
+	}
+}
+
 // Initialize exporter configuration
 func InitConfig(configFile string) {
 	// to print everything out regarding reading the config in app init
@@ -348,6 +426,10 @@ func InitConfig(configFile string) {
 
 	aslog.Logger.SetLogger(log.StandardLogger())
 	setLogLevel(Cfg.Agent.LogLevel)
+
+	if _, err = secretagent.Parse(Cfg.SecretAgentConfigs()); err != nil {
+		log.Fatalf("Invalid [Agent.SecretAgent] configuration: %s", err)
+	}
 
 	Cfg.ValidateAndUpdate(md)
 	Cfg.FetchCloudInfo(md)
@@ -406,6 +488,8 @@ func initAllowlistAndBlocklistConfigs(md toml.MetaData) {
 	Cfg.Aerospike.JobMetricsAllowlistEnabled = md.IsDefined("Aerospike", "job_metrics_allowlist")
 	Cfg.Aerospike.SindexMetricsAllowlistEnabled = md.IsDefined("Aerospike", "sindex_metrics_allowlist")
 	Cfg.Aerospike.LatenciesMetricsAllowlistEnabled = md.IsDefined("Aerospike", "latencies_metrics_allowlist")
+	Cfg.Aerospike.BackupMetricsAllowlistEnabled = md.IsDefined("Aerospike", "backup_metrics_allowlist")
+	Cfg.Aerospike.RestoreMetricsAllowlistEnabled = md.IsDefined("Aerospike", "restore_metrics_allowlist")
 
 	// Tolerate older whitelist and blacklist configurations for a while.
 	// If whitelist and blacklist configs are defined copy them into allowlist and blocklist.
