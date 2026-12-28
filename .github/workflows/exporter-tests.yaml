@@ -8,6 +8,7 @@ on:
     branches:
       - master
       - dev
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -15,6 +16,11 @@ env:
   LC_ALL: C
   SERVER_IMAGE: aerospike/aerospike-server-enterprise
   EXPORTER_IMAGE: aerospike/aerospike-prometheus-exporter
+  # Nightly build of the server master branch, the same image aerospike-backup-service tests.
+  DEV_REGISTRY: artifact.aerospike.io
+  DEV_IMAGE: artifact.aerospike.io/database-docker-dev-local/aerospike-server-enterprise:latest
+  # GitHub gives no OIDC token to pull requests from forks, so those skip the dev build.
+  DEV_SERVER: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
   # Must stay valid on the oldest server tested (7.x).
   SERVER_CONF: |
     service {
@@ -100,6 +106,9 @@ jobs:
   compat:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
@@ -116,6 +125,16 @@ jobs:
           printf '%s\n' "$FEATURES_CONF" > "$RUNNER_TEMP/features.conf"
           printf '%s\n' "$SERVER_CONF" > "$RUNNER_TEMP/aerospike.conf"
 
+      - name: Login to JFrog
+        if: env.DEV_SERVER == 'true'
+        uses: step-security/setup-jfrog-cli@9d5fe0e81fc593a6c0c39bf83ad9a7b45587eed0 # v5.3.1
+        env:
+          JF_URL: https://${{ env.DEV_REGISTRY }}
+          JF_PROJECT: database
+        with:
+          oidc-provider-name: gh-aerospike
+          oidc-audience: aerospike
+
       - name: Pick versions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,6 +147,13 @@ jobs:
           legacy=$(echo "$minors" | awk -F. '$1==7' | tail -1)
           released=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           [ -n "$chain" ] && [ -n "$legacy" ] && [ -n "$released" ] || { echo "::error::could not resolve versions"; exit 1; }
+          # The dev build is newer than every release, so it ends the chain.
+          if [ "$DEV_SERVER" = "true" ]; then
+            jf docker login "$DEV_REGISTRY"
+            chain="$chain dev"
+          else
+            echo "::notice::pull request from a fork: skipping the server dev build"
+          fi
           {
             echo "SERVERS=$legacy $chain"
             echo "CHAIN=$chain"
@@ -144,11 +170,15 @@ jobs:
           docker network create ape
           for v in $SERVERS; do
             s=${v//./-}
-            docker pull -q "$SERVER_IMAGE:$v" >/dev/null
+            image="$SERVER_IMAGE:$v"
+            [ "$v" = dev ] && image=$DEV_IMAGE
+            docker pull -q "$image" >/dev/null
+            [ "$v" = dev ] && echo "dev build: $image $(docker inspect "$image" \
+              --format '{{ index .Config.Labels "org.opencontainers.image.version" }} ({{ index .Config.Labels "org.opencontainers.image.revision" }})')"
             docker run -d --name "srv-$s" --network ape \
               -v "$RUNNER_TEMP/aerospike.conf:/etc/aerospike/compat.conf:ro" \
               -v "$RUNNER_TEMP/features.conf:/etc/aerospike/features.conf:ro" \
-              "$SERVER_IMAGE:$v" --config-file /etc/aerospike/compat.conf >/dev/null
+              "$image" --config-file /etc/aerospike/compat.conf >/dev/null
           done
           for v in $SERVERS; do
             s=${v//./-}
