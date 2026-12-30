@@ -66,14 +66,14 @@ backup_gauge_stats = [
 	"last_lap_ms",
 
 	# record and byte totals, recomputed for the partitions the node masters now, so they can go down
-	"recs_backed_up",
-	"recs_base",
-	"recs_query_incr",
-	"recs_change_incr",
 	"bytes_backed_up",
 	"bytes_base",
-	"bytes_query_incr",
 	"bytes_change_incr",
+	"bytes_query_incr",
+	"recs_backed_up",
+	"recs_base",
+	"recs_change_incr",
+	"recs_query_incr",
 
 	# rates
 	"recs_per_sec",
