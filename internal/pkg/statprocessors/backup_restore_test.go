@@ -183,10 +183,10 @@ func TestBackupRestoreUnderscoreFieldNames(t *testing.T) {
 	assert.Equal(t, 29.52, pct.Value)
 	assert.Equal(t, commons.MetricTypeGauge, pct.MType)
 
-	// recs_backed_up only grows during a job, so it is a counter; backup-rps is a setting, so a gauge
+	// recs_backed_up can go down when partitions move, so it is a gauge; backup-rps is a setting, so a gauge
 	backedUp, ok := byKey["backup/recs_backed_up"]
 	require.True(t, ok)
-	assert.Equal(t, commons.MetricTypeCounter, backedUp.MType)
+	assert.Equal(t, commons.MetricTypeGauge, backedUp.MType)
 	rps, ok := byKey["backup/backup-rps"]
 	require.True(t, ok)
 	assert.Equal(t, commons.MetricTypeGauge, rps.MType)
@@ -286,24 +286,24 @@ func TestBackupRestoreAllowlistAndBlocklist(t *testing.T) {
 func TestBackupRestoreMetricType(t *testing.T) {
 	backupState(t)
 
-	for _, stat := range []string{"recs_backed_up", "recs-backed-up", "bytes_base", "backpressure_activations", "count_read_failures", "upload_permanent_failures"} {
+	for _, stat := range []string{"backpressure_activations", "count_read_failures", "upload_permanent_failures"} {
 		assert.Equal(t, commons.MetricTypeCounter, backupRestoreMetricType(commons.CTX_BACKUP, stat), stat)
 	}
 
 	// partitions-flushed, partitions-scanned and drain-blocked-migrations are gauges in the server contract
-	for _, stat := range []string{"progress_pct", "progress-pct", "total_buffers_allocated", "partitions_owned", "recs_per_sec", "upload_q_depth", "backup-rps", "start_time", "finish_time", "change_stream_active",
+	for _, stat := range []string{"recs_backed_up", "recs-backed-up", "bytes_base", "progress_pct", "progress-pct", "total_buffers_allocated", "partitions_owned", "recs_per_sec", "upload_q_depth", "backup-rps", "start_time", "finish_time", "change_stream_active",
 		"partitions_scanned", "partitions-scanned", "partitions_flushed", "partitions-flushed", "drain_blocked_migrations", "drain-blocked-migrations"} {
 		assert.Equal(t, commons.MetricTypeGauge, backupRestoreMetricType(commons.CTX_BACKUP, stat), stat)
 	}
 
 	// the restore counters of the server contract, and a stat that is not listed
-	for _, stat := range []string{"total", "applied", "deletes", "filtered", "filtered_not_ours", "failed", "clear_zeroed_bytes", "ttl_extended", "ttl_clamped", "delete_absent", "not-a-stat"} {
+	for _, stat := range []string{"total", "applied", "deletes", "filtered", "filtered_not_ours", "failed", "ttl_extended", "ttl_clamped", "delete_absent", "not-a-stat"} {
 		assert.Equal(t, commons.MetricTypeCounter, backupRestoreMetricType(commons.CTX_RESTORE, stat), stat)
 	}
 
 	// the restore gauges of the server contract, under either spelling
 	for _, stat := range []string{"restore-rps", "progress_pct", "progress-pct", "start_time", "finish_time", "recs_per_sec", "last_lap_ms", "pids_in_scope",
-		"missing_layout_nodes", "n_done_nodes", "pending_q_depth", "pending_q_cap", "clear_ms", "joiner", "placeholder", "done",
+		"missing_layout_nodes", "n_done_nodes", "pending_q_depth", "pending_q_cap", "clear_ms", "clear_zeroed_bytes", "joiner", "placeholder", "done",
 		"outstanding", "max_inflight", "max-inflight", "covered", "cluster_wide", "cluster-wide", "ignore_record_error", "backup_entry", "backup_entries", "extra_ttl"} {
 		assert.Equal(t, commons.MetricTypeGauge, backupRestoreMetricType(commons.CTX_RESTORE, stat), stat)
 	}
@@ -317,7 +317,7 @@ func TestBackupRestoreShippedGaugeList(t *testing.T) {
 	assert.True(t, isGauge(commons.CTX_BACKUP, "progress-pct"))
 	assert.True(t, isGauge(commons.CTX_BACKUP, "start-time"), "start_time is written with underscores in the file")
 	assert.True(t, isGauge(commons.CTX_RESTORE, "progress-pct"))
-	assert.False(t, isGauge(commons.CTX_BACKUP, "recs-backed-up"), "the counters are not listed")
+	assert.True(t, isGauge(commons.CTX_BACKUP, "recs-backed-up"))
 	assert.True(t, isGauge(commons.CTX_BACKUP, "partitions-scanned"))
 	assert.True(t, isGauge(commons.CTX_BACKUP, "partitions-flushed"))
 	assert.True(t, isGauge(commons.CTX_BACKUP, "drain-blocked-migrations"))
@@ -378,7 +378,7 @@ func TestBackupRestoreLiveBackupRecord(t *testing.T) {
 			counters++
 		}
 	}
-	assert.Equal(t, 16, counters, "the 8.2.2 record has 16 counters, partitions_scanned and partitions_flushed are gauges")
+	assert.Equal(t, 8, counters, "the 8.2.2 record has 8 counters, the record and byte totals are gauges")
 
 	for _, name := range []string{"progress_pct", "total_buffers_allocated", "recs_per_sec", "upload_q_depth", "backup-rps", "change_stream_active", "partitions_scanned", "partitions_flushed"} {
 		assert.Equal(t, commons.MetricTypeGauge, got[name].MType, name)
