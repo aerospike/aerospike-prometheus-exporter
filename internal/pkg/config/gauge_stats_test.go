@@ -17,6 +17,8 @@ const (
 	GAUGES_SETS_COUNT       = 9
 	GAUGES_SINDEX_COUNT     = 13
 	GAUGES_XDR_COUNT        = 10
+	GAUGES_BACKUP_COUNT     = 31
+	GAUGES_RESTORE_COUNT    = 29
 )
 
 var TESTS_DEFAULT_GAUGE_LIST_FILE = "configs/gauge_stats_list.toml"
@@ -62,6 +64,12 @@ func TestGetGaugesCounts(t *testing.T) {
 
 	glist = gaugeList.XdrStats
 	assert.Equal(t, len(glist), GAUGES_XDR_COUNT)
+
+	glist = gaugeList.BackupStats
+	assert.Equal(t, len(glist), GAUGES_BACKUP_COUNT)
+
+	glist = gaugeList.RestoreStats
+	assert.Equal(t, len(glist), GAUGES_RESTORE_COUNT)
 
 }
 
