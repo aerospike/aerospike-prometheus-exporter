@@ -19,7 +19,6 @@ const (
 
 const (
 	CMD_INFOKEY_CHECKPOINT_STATUS = "checkpoint-status"
-	CHECKPOINT_NODE_RECORD        = "node"
 	CMD_INFOKEY_USER_AGENTS       = "user-agents"
 	CMD_SMD_INFO                  = "smd-info"
 )
@@ -343,6 +342,15 @@ func (sw *NodeStatsProcessor) handleCheckpointStatusStats(rawMetrics map[string]
 
 	checkpointStatusMetrics := rawMetrics[CMD_INFOKEY_CHECKPOINT_STATUS]
 
+	// 8.2.1 sends is_parked and park_ms once in a node record, add them to each namespace like 8.2.0
+	if strings.HasPrefix(checkpointStatusMetrics, "node:is_parked=") {
+		nodeStats, namespaces, _ := strings.Cut(strings.TrimPrefix(checkpointStatusMetrics, "node:"), ";")
+		checkpointStatusMetrics = nodeStats
+		if namespaces != "" {
+			checkpointStatusMetrics = strings.ReplaceAll(namespaces, ";", ":"+nodeStats+";") + ":" + nodeStats
+		}
+	}
+
 	var refreshMetricsToSend = []AerospikeStat{}
 	counter := 0.0
 	stats := strings.Split(checkpointStatusMetrics, ";")
@@ -376,15 +384,6 @@ func (sw *NodeStatsProcessor) handleCheckpointStatusStats(rawMetrics map[string]
 
 		ns := values[0]
 		cpstats := commons.ParseStats(values[1], ":")
-
-		// from 8.2.2 the node-level fields come as their own record, node:is_parked=false:park_ms=0,
-		// with no state. It is a signal like the bare is_parked line above, not a namespace.
-		if _, hasState := cpstats["state"]; ns == CHECKPOINT_NODE_RECORD && !hasState {
-			if cpstats["is_parked"] == "true" {
-				counter++
-			}
-			continue
-		}
 
 		cpstatus := cpstats["state"]
 

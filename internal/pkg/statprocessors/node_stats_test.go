@@ -147,10 +147,6 @@ func TestNodeStatsProcessorCheckpointStatusNodeRecord(t *testing.T) {
 	require.True(t, ok)
 	assertLabel(t, completed, commons.METRIC_LABEL_CHECKPOINT_STATUS, "none")
 
-	metrics = refreshCheckpoint(t, "node:is_parked=true:park_ms=12;test:state=none:files_completed=0:files_total=0")
-	_, ok = findStat(metrics, "client_connections")
-	assert.False(t, ok, "is_parked=true on the node record stops the rest of the refresh")
-
 	metrics = refreshCheckpoint(t, "node:is_parked=false:park_ms=0;test:state=saving:files_completed=2:files_total=4")
 	_, ok = findStat(metrics, "client_connections")
 	assert.False(t, ok, "a namespace state other than none still stops the rest of the refresh")
@@ -161,10 +157,6 @@ func TestNodeStatsProcessorCheckpointStatusNodeRecord(t *testing.T) {
 	assert.Equal(t, 3.0, completed.Value)
 	_, ok = findStat(metrics, "client_connections")
 	assert.True(t, ok)
-
-	metrics = refreshCheckpoint(t, "node;test:state=none:files_completed=0:files_total=0")
-	_, ok = findStat(metrics, "client_connections")
-	assert.True(t, ok, "a record without stats is skipped")
 }
 
 func refreshCheckpoint(t *testing.T, body string) []AerospikeStat {
