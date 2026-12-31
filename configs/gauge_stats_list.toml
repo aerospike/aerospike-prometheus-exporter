@@ -65,6 +65,16 @@ backup_gauge_stats = [
 	"total_buffers_allocated",
 	"last_lap_ms",
 
+	# record and byte totals, recomputed for the partitions the node masters now, so they can go down
+	"bytes_backed_up",
+	"bytes_base",
+	"bytes_change_incr",
+	"bytes_query_incr",
+	"recs_backed_up",
+	"recs_base",
+	"recs_change_incr",
+	"recs_query_incr",
+
 	# rates
 	"recs_per_sec",
 	"bytes_in_per_sec",
@@ -79,7 +89,7 @@ backup_gauge_stats = [
 # Restore : below section define all restore-status stats which are treated as Gauges.
 # Names are read with underscores as hyphens. A restore stat that is not listed here is exported as a Counter.
 # The counters in the server contract are total, applied, deletes, filtered, filtered-not-ours, failed,
-# clear-zeroed-bytes, ttl-extended, ttl-clamped and delete-absent.
+# ttl-extended, ttl-clamped and delete-absent.
 #
 restore_gauge_stats = [
 
@@ -103,6 +113,7 @@ restore_gauge_stats = [
 	"pending-q-depth",
 	"pending-q-cap",
 	"clear-ms",
+	"clear-zeroed-bytes",
 	"joiner",
 	"placeholder",
 	"node-done",
