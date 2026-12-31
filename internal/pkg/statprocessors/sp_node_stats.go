@@ -377,6 +377,11 @@ func (sw *NodeStatsProcessor) handleCheckpointStatusStats(rawMetrics map[string]
 		}
 
 		values := strings.SplitN(stat, ":", 2)
+		if len(values) < 2 {
+			log.Debug("checkpoint-status record has no stats: ", stat)
+			continue
+		}
+
 		ns := values[0]
 		cpstats := commons.ParseStats(values[1], ":")
 
